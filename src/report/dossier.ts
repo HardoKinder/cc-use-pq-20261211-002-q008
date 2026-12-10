@@ -1,5 +1,6 @@
 import { collect, integer, label, mapFields, sorted } from "../contracts/scalar.js";
 import { read } from "../intake/files.js";
+import { separateRanges, junctions } from "../survey/junction.js";
 import { digest, saved, saveUnique } from "./audit.js";
 
 interface Consignment {
@@ -47,8 +48,13 @@ export async function dossier(archive: string, selection: string) {
     throw new Error("dossier proposal does not match this audit");
   }
   const zones = new Map(prior.report.zones.map(row => [row.pipe + "/" + row.zone, row]));
+  const open = junctions(prior.report.zones, prior.report.witnesses.acknowledgments)
+    .filter(point => point.state === "unconfirmed");
+  const split = separateRanges(prior.report.zones, open);
   const fulfilled = [];
   const gaps = [];
+  const separate = [];
+  const stamped = new Set<string>();
   for (const interval of picked.pieces) {
     const found = zones.get(interval.pipe + "/" + interval.zone);
     if (!found || found.from > interval.from || found.to < interval.to) {
@@ -69,21 +75,36 @@ export async function dossier(archive: string, selection: string) {
         approved.push({ from, to, image: piece.image, measurement: piece.measurement });
       }
     }
-    if (missing.length) {
-      gaps.push({ ...interval, reason: "coverage_gap", missing });
+    const broken = open.filter(point => point.pipe === interval.pipe && point.zone === interval.zone &&
+      point.at > interval.from && point.at < interval.to);
+    for (const point of split) {
+      if (point.pipe !== interval.pipe || point.zone !== interval.zone ||
+          point.at <= interval.from || point.at >= interval.to) {
+        continue;
+      }
+      separate.push({ pipe: point.pipe, zone: point.zone, at: point.at,
+        left: { from: Math.max(interval.from, point.left.from), to: point.at },
+        right: { from: point.at, to: Math.min(interval.to, point.right.to) } });
+    }
+    if (broken.length || missing.length) {
+      gaps.push({ ...interval, reason: missing.length ? "coverage_gap" : "unconfirmed_junction",
+        ...(broken.length ? { junctions: broken.map(point => point.at) } : {}),
+        ...(missing.length ? { missing } : {}) });
+      for (const piece of approved) {
+        stamped.add(piece.image.origin.channel);
+        stamped.add(piece.measurement.origin.channel);
+      }
     } else {
       fulfilled.push({ ...interval, approved });
-    }
-  }
-  const stamped = new Set<string>();
-  for (const row of fulfilled) {
-    for (const piece of row.approved) {
-      stamped.add(piece.image.origin.channel);
-      stamped.add(piece.measurement.origin.channel);
+      for (const piece of approved) {
+        stamped.add(piece.image.origin.channel);
+        stamped.add(piece.measurement.origin.channel);
+      }
     }
   }
   return { format: "survey-dossier/1", audit: prior.checksum, purpose: picked.purpose, at: picked.cutoff,
-    selection: digest(order), fulfilled, gaps, stamps: prior.report.stamps.filter(row => stamped.has(row.channel)) };
+    selection: digest(order), fulfilled, separate, gaps,
+    stamps: prior.report.stamps.filter(row => stamped.has(row.channel)) };
 }
 
 export async function issueDossier(archive: string, selection: string, destination: string) {
@@ -95,7 +116,8 @@ export async function issueDossier(archive: string, selection: string, destinati
 
 export async function verifyDossier(archive: string, selection: string, destination: string) {
   const envelope = mapFields(await read(destination), ["checksum", "material"], "dossier archive");
-  const material = mapFields(envelope.material, ["format", "audit", "purpose", "at", "selection", "fulfilled", "gaps", "stamps"], "archived dossier");
+  const material = mapFields(envelope.material, ["format", "audit", "purpose", "at", "selection",
+    "fulfilled", "separate", "gaps", "stamps"], "archived dossier");
   if (material.format !== "survey-dossier/1" || digest(material) !== envelope.checksum) {
     throw new Error("dossier content and checksum differ");
   }

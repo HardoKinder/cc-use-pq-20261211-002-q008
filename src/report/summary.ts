@@ -1,8 +1,10 @@
 import { sorted } from "../contracts/scalar.js";
+import { separateRanges, junctions } from "../survey/junction.js";
 import { saved } from "./audit.js";
 
 type Categories = {
   complete: number;
+  unconfirmedJunction: number;
   noMeasurement: number;
   noImage: number;
   insufficientWitnesses: number;
@@ -10,7 +12,8 @@ type Categories = {
 };
 
 function categories(): Categories {
-  return { complete: 0, noMeasurement: 0, noImage: 0, insufficientWitnesses: 0, contradictoryEvidence: 0 };
+  return { complete: 0, unconfirmedJunction: 0, noMeasurement: 0, noImage: 0,
+    insufficientWitnesses: 0, contradictoryEvidence: 0 };
 }
 
 export async function summary(archive: string, selectedPipe?: string) {
@@ -18,6 +21,8 @@ export async function summary(archive: string, selectedPipe?: string) {
   const byPipe = new Map<string, Categories>();
   const coverage = new Map<string, Set<string>>();
   const outstanding = [];
+  const detached = separateRanges(report.zones,
+    junctions(report.zones, report.witnesses.acknowledgments).filter(point => point.state === "unconfirmed"));
   for (const zone of report.zones) {
     if (selectedPipe && zone.pipe !== selectedPipe) {
       continue;
@@ -44,6 +49,11 @@ export async function summary(archive: string, selectedPipe?: string) {
           break;
         case "contradictory_evidence":
           totals.contradictoryEvidence += distance;
+      }
+    }
+    for (const point of detached) {
+      if (point.pipe === zone.pipe && point.zone === zone.zone) {
+        totals.unconfirmedJunction += 1;
       }
     }
     byPipe.set(zone.pipe, totals);

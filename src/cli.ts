@@ -4,6 +4,7 @@ import { evidence, report, save, saved, verify, type Inputs } from "./report/aud
 import { compareAudits } from "./report/comparison.js";
 import { dossier, issueDossier, verifyDossier } from "./report/dossier.js";
 import { followup, issueFollowup, verifyFollowup } from "./report/followup.js";
+import { junctionEvidence, junctionReport } from "./report/junction.js";
 
 import { saveSiteCheck, siteCheck, verifySiteCheck } from "./report/site-check.js";
 import { summary } from "./report/summary.js";
@@ -63,6 +64,8 @@ async function main(args: string[]) {
         "spot-check": "--archive ARCHIVE --packet FILE --at MINUTE",
         followup: "--archive ARCHIVE --plan FILE",
         dossier: "--archive ARCHIVE --selection FILE",
+        junction: "--archive ARCHIVE [--pipe ID] [--zone ID] [--at MINUTE] [--state confirmed|unconfirmed]",
+        "junction-evidence": "--archive ARCHIVE --sources FILE [--pipe ID] [--zone ID] [--at MINUTE] [--state confirmed|unconfirmed]",
       },
     }));
   }
@@ -80,6 +83,25 @@ async function main(args: string[]) {
       return result(() => saveSiteCheck(archive, packet, cutoff, output));
     }
     return result(() => siteCheck(archive, packet, cutoff));
+  }
+  if (name === "junction" || name === "junction-evidence") {
+    const archive = path("archive");
+    const pipe = get("pipe", "");
+    const zone = get("zone", "");
+    const cutoff = get("at", "");
+    const state = get("state", "");
+    if (state && state !== "confirmed" && state !== "unconfirmed") {
+      throw new Error("unknown junction state");
+    }
+    const options = { ...(pipe ? { pipe: label(pipe, "pipe") } : {}),
+      ...(zone ? { zone: label(zone, "zone") } : {}),
+      ...(cutoff ? { cutoff: digit(cutoff, "junction cutoff") } : {}),
+      ...(state ? { state: state as "confirmed" | "unconfirmed" } : {}) };
+    if (name === "junction-evidence") {
+      const sources = path("sources");
+      return result(() => junctionEvidence(archive, sources, options));
+    }
+    return result(() => junctionReport(archive, options));
   }
   if (name === "summary") {
     const archive = path("archive");

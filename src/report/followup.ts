@@ -1,5 +1,6 @@
 import { collect, integer, label, mapFields, sorted } from "../contracts/scalar.js";
 import { read } from "../intake/files.js";
+import { separateRanges, junctions } from "../survey/junction.js";
 import { digest, saved, saveUnique } from "./audit.js";
 
 interface Request {
@@ -66,6 +67,9 @@ export async function followup(archive: string, request: string) {
   const { requests, crews } = entries(data);
   const crewIndex = new Map(crews.map(item => [item.id, item]));
   const zones = new Map(issued.report.zones.map(zone => [zone.pipe + "/" + zone.zone, zone]));
+  const open = junctions(issued.report.zones, issued.report.witnesses.acknowledgments)
+    .filter(point => point.state === "unconfirmed");
+  const split = separateRanges(issued.report.zones, open);
   const decisions: Case[] = [];
   for (const item of requests.sort((a, b) => Number(b.priority === "urgent") - Number(a.priority === "urgent") ||
       sorted(a.request, b.request))) {
@@ -79,6 +83,11 @@ export async function followup(archive: string, request: string) {
     } else if (finding.from > from || finding.to < to) {
       state = "outside_zone";
     } else {
+      for (const point of split) {
+        if (point.pipe === pipe && point.zone === zone && point.at > from && point.at < to) {
+          append(gaps, { from: point.at, to: point.at + 1 });
+        }
+      }
       for (const piece of finding.pieces) {
         const start = Math.max(from, piece.from);
         const finish = Math.min(to, piece.to);
