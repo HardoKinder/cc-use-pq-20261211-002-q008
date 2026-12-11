@@ -7,6 +7,7 @@ import { followup, issueFollowup, verifyFollowup } from "./report/followup.js";
 
 import { saveSiteCheck, siteCheck, verifySiteCheck } from "./report/site-check.js";
 import { summary } from "./report/summary.js";
+import { issueJunctionAt, junction, verifyJunctionAt } from "./report/junction.js";
 
 function flags(args: string[]) {
   if (args.length % 2 !== 0) {
@@ -34,6 +35,17 @@ function opts(args: string[]) {
     return value;
   }
   const path = (name: string) => resolve(get(name));
+  function getAny(names: readonly string[], otherwise?: string): string | undefined {
+    for (const name of names) {
+      const key = "--" + name;
+      if (set.has(key)) {
+        const value = set.get(key)!;
+        set.delete(key);
+        return value;
+      }
+    }
+    return otherwise;
+  }
   function result<T>(action: () => T): T {
     if (set.size > 0) {
       throw new Error("unexpected flag " + set.keys().next().value);
@@ -44,27 +56,73 @@ function opts(args: string[]) {
     return { scope: path("scope"), sources: path("sources"), observations: path("observations"),
       width: digit(get("width", "8192"), "read width", 1, 65536) };
   }
-  return { get, path, result, inputs };
+  return { get, getAny, path, result, inputs, set };
 }
 
 async function main(args: string[]) {
   const [name, ...options] = args;
-  const { get, path, result, inputs } = opts(options);
+  const { get, getAny, path, result, inputs, set } = opts(options);
   if (name === "help" || name === "--help") {
     return result(() => ({
       inputs: ["--scope FILE", "--sources FILE", "--observations FILE", "--width BYTES"],
       commands: {
-        preview: "--at MINUTE",
-        issue: "--at MINUTE --out ARCHIVE",
-        verify: "--archive ARCHIVE",
+        preview: "--scope FILE --sources FILE --observations FILE --at MINUTE",
+        issue: "--scope FILE --sources FILE --observations FILE --at MINUTE --out ARCHIVE",
+        verify: "--scope FILE --sources FILE --observations FILE --archive ARCHIVE",
         evidence: "--archive ARCHIVE --sources FILE --leg ID --item ID",
         compare: "--before ARCHIVE --after ARCHIVE",
         summary: "--archive ARCHIVE [--pipe ID]",
         "spot-check": "--archive ARCHIVE --packet FILE --at MINUTE",
         followup: "--archive ARCHIVE --plan FILE",
         dossier: "--archive ARCHIVE --selection FILE",
+        junction: "--archive ARCHIVE --packet FILE [--at MINUTE] [--scope FILE] [--sources FILE] [--width BYTES]",
+        "issue-junction": "--archive ARCHIVE --packet FILE --out ARCHIVE [--at MINUTE] [--scope FILE] [--sources FILE]",
+        "verify-junction": "--archive ARCHIVE --packet FILE --out ARCHIVE [--scope FILE] [--sources FILE]",
+        handover: "alias of junction",
+        "issue-handover": "alias of issue-junction",
+        "verify-handover": "alias of verify-junction",
+        boundary: "alias of junction",
+        "issue-boundary": "alias of issue-junction",
+        "verify-boundary": "alias of verify-junction",
       },
     }));
+  }
+
+  const junctionCommands = new Set([
+    "junction", "issue-junction", "verify-junction", "save-junction",
+    "handover", "issue-handover", "verify-handover", "save-handover",
+    "boundary", "issue-boundary", "verify-boundary", "save-boundary",
+  ]);
+  if (junctionCommands.has(name)) {
+    const archive = path("archive");
+    const packetValue = getAny(["packet", "request", "selection"]);
+    if (!packetValue) {
+      throw new Error("missing flag --packet");
+    }
+    const packet = resolve(packetValue);
+    const scopeValue = getAny(["scope", "rules"]);
+    const sourcesValue = getAny(["sources", "source", "inventory"]);
+    const width = digit(getAny(["width"]) ?? "8192", "read width", 1, 65536);
+    const cutoffValue = getAny(["at", "cutoff"]);
+    const cutoff = cutoffValue === undefined ? undefined : digit(cutoffValue, "junction cutoff");
+    const jopts = {
+      ...(scopeValue ? { scope: resolve(scopeValue) } : {}),
+      ...(sourcesValue ? { sources: resolve(sourcesValue) } : {}),
+      width,
+    };
+    const isVerify = name === "verify-junction" || name === "verify-handover" || name === "verify-boundary";
+    const isIssue = name === "issue-junction" || name === "save-junction" ||
+      name === "issue-handover" || name === "save-handover" ||
+      name === "issue-boundary" || name === "save-boundary";
+    if (isVerify) {
+      const output = path("out");
+      return result(() => verifyJunctionAt(archive, packet, output, jopts));
+    }
+    if (isIssue) {
+      const output = path("out");
+      return result(() => issueJunctionAt(archive, packet, cutoff, output, jopts));
+    }
+    return result(() => junction(archive, packet, cutoff, jopts));
   }
 
   if (name === "spot-check" || name === "save-spot-check" || name === "verify-spot-check") {
